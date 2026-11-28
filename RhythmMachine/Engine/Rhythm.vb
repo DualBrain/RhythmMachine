@@ -1,29 +1,8 @@
-'  THIS CODE AND INFORMATION IS PROVIDED "AS IS" WITHOUT WARRANTY OF ANY
-'  KIND, EITHER EXPRESSED OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
-'  IMPLIED WARRANTIES OF MERCHANTABILITY AND/OR FITNESS FOR A PARTICULAR
-'  PURPOSE.
-'
-'  You can use this code however you see fit.  If you want to give me some
-'  credit, than, by all means, your welcome to do so, but it is not necessary.
-'
-'  web:    http://www.addressof.com
-'  email:  corysmith@addressof.com
-' 
-'  This code is based on the C# example provided by Ianier Munoz, you can find
-'  the original C# example or contact him at:
-' 
-'  web:    http://www.chronotron.com 
-'  email:  ianier@hotmail.com
+﻿Imports System.IO
 
-Option Explicit On 
-Option Strict On
+Imports RhythmMachine.Audio
 
-Imports System
-Imports System.IO
-Imports System.Collections
-Imports Chronotron.WaveIO
-
-Namespace Chronotron.Rythm
+Namespace RhythmMachine.Engine
 
   ''' <summary>
   ''' This class holds the audio data for a drum patch
@@ -32,15 +11,20 @@ Namespace Chronotron.Rythm
 
     Private _audioData() As Integer
 
+    Private Shared Function OpenFile(baseDir As String, resourceName As String) As Stream
+      Dim filePath As String = IO.Path.Combine(IO.Path.Combine(baseDir, "media"), resourceName)
+      Return New FileStream(filePath, FileMode.Open)
+    End Function
+
     Public Sub New(ByVal stream As Stream)
       Dim s As New WaveStream(stream)
       Try
-        If s.Format.wFormatTag <> CInt(Fix(WaveLib.WaveFormats.Pcm)) Then
+        If s.Format.wFormatTag <> CInt(Fix(RhythmMachine.Audio.WaveFormats.Pcm)) Then
           Throw New Exception("Invalid sample format")
         End If
         ' read everything into memory to speed up things (CF optimization)
         Dim data(CInt(s.Length - 1)) As Byte
-        s.Read(data, 0, data.Length)
+        s.ReadExactly(data, 0, data.Length)
         Dim samples As Integer = CInt(s.Length \ s.Format.nBlockAlign)
         Dim stereo As Boolean = (s.Format.nChannels = 2)
         Dim eight As Boolean = (s.Format.wBitsPerSample = 8) ' assume 16 bit otherwise
@@ -78,11 +62,16 @@ Namespace Chronotron.Rythm
     End Sub
 
     Public Sub New(ByVal type As Type, ByVal resourceName As String)
-      MyClass.New(System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream(type, resourceName))
+      MyClass.New(OpenFile(AppDomain.CurrentDomain.BaseDirectory, resourceName))
     End Sub
 
     Public Function GetReader() As PatchReader
-      Return New PatchReader(_audioData)
+      Return New PatchReader(_audioData, 256)
+    End Function
+
+    ''' <summary>A reader whose output is scaled by gain256 (256 = unchanged, 0 = silent).</summary>
+    Public Function GetReader(ByVal gain256 As Integer) As PatchReader
+      Return New PatchReader(_audioData, gain256)
     End Function
 
   End Class
@@ -94,9 +83,11 @@ Namespace Chronotron.Rythm
 
     Private _dataPosition As Integer
     Private _data() As Integer
+    Private _gain As Integer
 
-    Friend Sub New(ByVal data() As Integer)
+    Friend Sub New(ByVal data() As Integer, ByVal gain256 As Integer)
       _data = data
+      _gain = gain256
       _dataPosition = 0
     End Sub
 
@@ -105,7 +96,7 @@ Namespace Chronotron.Rythm
       If toget > 0 Then
         For index As Integer = offset To (offset + toget) - 1
           ' mix into destination buffer
-          destination(index) += _data(_dataPosition)
+          destination(index) += (_data(_dataPosition) * _gain) >> 8
           _dataPosition += 1
         Next
       End If
@@ -120,9 +111,12 @@ Namespace Chronotron.Rythm
   Public Class Track
 
     Private _pattern() As Boolean
+    Private _velocity() As Integer
 
     Public Patch As Patch
     Public Name As String
+    ''' <summary>When False the track stays silent (its pattern is kept).</summary>
+    Public Enabled As Boolean = True
 
     Public Sub New(ByVal name As String, ByVal patch As Patch, ByVal pattern() As Byte)
       MyClass.New(name, patch, pattern.Length)
@@ -142,22 +136,55 @@ Namespace Chronotron.Rythm
       End If
       Me.Patch = patch
       _pattern = New Boolean(length - 1) {}
+      _velocity = New Integer(length - 1) {}
+      For i As Integer = 0 To length - 1
+        _velocity(i) = MaxVelocity
+      Next
     End Sub
 
+    ''' <summary>Loudest step velocity (the default).</summary>
+    Public Const MaxVelocity As Integer = 127
+
+    ''' <summary>
+    ''' Sets the whole pattern. 0 is an empty step, 1 a step at full velocity,
+    ''' and 2 to 127 a step at that velocity.
+    ''' </summary>
     Public Sub Init(ByVal pattern() As Byte)
       SyncLock Me
         For index As Integer = 1 To pattern.Length
-          Me(index) = (pattern(index - 1) <> 0)
+          Dim v As Integer = pattern(index - 1)
+          Me(index) = (v <> 0)
+          If v > 1 Then Velocity(index) = v
         Next
       End SyncLock
     End Sub
+
+    ''' <summary>
+    ''' Loudness of a step, 1 (softest) to 127. A step keeps its velocity while it is switched off.
+    ''' </summary>
+    Public Property Velocity(ByVal index As Integer) As Integer
+      Get
+        If index > 0 AndAlso index < _pattern.Length + 1 Then
+          Return _velocity(index - 1)
+        Else
+          Throw New ArgumentException("Index must be between 1 and " & _pattern.Length & ".")
+        End If
+      End Get
+      Set(ByVal Value As Integer)
+        If index > 0 AndAlso index < _pattern.Length + 1 Then
+          _velocity(index - 1) = Math.Max(1, Math.Min(MaxVelocity, Value))
+        Else
+          Throw New ArgumentException("Index must be between 1 and " & _pattern.Length & ".")
+        End If
+      End Set
+    End Property
 
     Public Function GetBeat(ByVal beat As Integer) As PatchReader
       SyncLock Me
         beat = beat Mod _pattern.Length
         Dim result As PatchReader = Nothing
-        If _pattern(beat) Then
-          result = Patch.GetReader()
+        If _pattern(beat) AndAlso Enabled Then
+          result = Patch.GetReader(_velocity(beat) * 256 \ MaxVelocity)
         End If
         Return result
       End SyncLock
@@ -198,7 +225,7 @@ Namespace Chronotron.Rythm
 
     Public Const MAXTRACKLENGTH As Integer = 128
 
-    Private _player As AudioPlayer.IAudioPlayer
+    Private _player As IAudioPlayer
 
     Private _BPMLock As New Object
     Private _BPM As Integer
@@ -206,14 +233,22 @@ Namespace Chronotron.Rythm
     Private _tick As Integer
     Private _tickPeriod As Integer
     Private _tickLeft As Integer
+    Private _snapLock As New Object
+    Private _snapTick As Integer
+    Private _snapLeft As Integer
+    Private _snapLen As Integer
+    Private _tickLen As Integer
+    Private _shuffle As Single
+    Private _samplesMixed As Long
 
+    Private _volume As Single = 1.0F
     Private _mixBuffer() As Integer
     Private _mixBuffer16() As Short
     Private _readers As New ArrayList
 
     Private _tracks As New ArrayList
 
-    Public Sub New(ByVal player As AudioPlayer.IAudioPlayer, ByVal ticksPerBeat As Integer)
+    Public Sub New(ByVal player As IAudioPlayer, ByVal ticksPerBeat As Integer)
       If player Is Nothing Then
         Throw New ArgumentNullException("player")
       End If
@@ -312,13 +347,60 @@ Namespace Chronotron.Rythm
     End Property
 
     ''' <summary>
+    ''' Master gain, 0.0 (silent) to 1.0 (full)
+    ''' </summary>
+    Public Property Volume() As Single
+      Get
+        Return _volume
+      End Get
+      Set(ByVal Value As Single)
+        _volume = Math.Max(0.0F, Math.Min(1.0F, Value))
+      End Set
+    End Property
+
+    ''' <summary>
+    ''' Swing, 0.0 (straight) to 0.5: every second step is played later by that fraction of a step
+    ''' </summary>
+    Public Property Shuffle() As Single
+      Get
+        Return _shuffle
+      End Get
+      Set(ByVal Value As Single)
+        _shuffle = Math.Max(0.0F, Math.Min(0.5F, Value))
+      End Set
+    End Property
+
+    ''' <summary>
+    ''' Length in samples of a step: with shuffle on, steps alternate between long and short
+    ''' (the total stays the same), which delays every odd step.
+    ''' </summary>
+    Private Function TickLength(ByVal tickIndex As Integer) As Integer
+      Dim period As Integer
+      SyncLock _BPMLock
+        period = _tickPeriod
+      End SyncLock
+      Dim swing As Integer = CInt(period * _shuffle)
+      If ((tickIndex Mod 2) + 2) Mod 2 = 0 Then
+        Return period + swing
+      Else
+        Return period - swing
+      End If
+    End Function
+
+    ''' <summary>
     ''' Starts the mixer
     ''' </summary>
     Public Sub Play()
       [Stop]()
       _tick = 0
       _tickLeft = 0
-      _player.Play(New AudioPlayer.PullAudioCallback(AddressOf Mix16Mono))
+      SyncLock _snapLock
+        _samplesMixed = 0
+        _snapTick = 0
+        _snapLeft = 0
+        _snapLen = 0
+      End SyncLock
+      _player.Play(New PullAudioCallback(AddressOf Mix16Mono))
     End Sub
 
     ''' <summary>
@@ -330,7 +412,32 @@ Namespace Chronotron.Rythm
 
     Public ReadOnly Property CurrentTick() As Integer
       Get
-        Dim ticks As Integer = _tick - GetBufferedTicks()
+        Dim mixed As Long, snapTick As Integer, snapLeft As Integer, snapLen As Integer
+        SyncLock _snapLock
+          mixed = _samplesMixed
+          snapTick = _snapTick
+          snapLeft = _snapLeft
+          snapLen = _snapLen
+        End SyncLock
+        ' read the play position after the snapshot so a buffer mixed in between can only make it later, never earlier
+        Dim playedBytes As Long = _player.GetPlayedSize()
+        Dim bytesPerSample As Integer = _player.Channels * _player.BitsPerSample \ 8
+        Dim period As Integer = Math.Max(1, _tickPeriod)
+        Dim ticks As Integer
+        If playedBytes < 0 Then
+          ticks = snapTick - GetBufferedTicks()
+        Else
+          ' snapTick is the next tick to mix; the tick being mixed is snapTick-1 with snapLeft samples still to mix, so (period - snapLeft) of it is already in the buffer.
+          ' Mixed audio beyond that belongs to earlier ticks and has not been heard yet.
+          Dim buffered As Long = Math.Max(0L, mixed - playedBytes \ bytesPerSample)
+          ' walk back over the steps that are still waiting in the buffer
+          Dim ahead As Long = buffered - (snapLen - snapLeft)
+          ticks = snapTick - 1
+          Do While ahead > 0
+            ticks -= 1
+            ahead -= TickLength(ticks)
+          Loop
+        End If
         While ticks < 0
           ticks += MAXTRACKLENGTH
         End While
@@ -352,9 +459,9 @@ Namespace Chronotron.Rythm
         ' load current patches
         If _tickLeft = 0 Then
           DoTick()
-          SyncLock _BPMLock
-            _tickLeft = _tickPeriod
-          End SyncLock
+          ' DoTick has moved _tick on, so the step that just started is _tick - 1
+          _tickLen = Math.Max(1, TickLength(_tick - 1))
+          _tickLeft = _tickLen
         End If
         Dim tomix As Integer = Math.Min(samples - position, _tickLeft)
         ' mix current streams
@@ -375,19 +482,28 @@ Namespace Chronotron.Rythm
       If _mixBuffer16 Is Nothing OrElse _mixBuffer16.Length < samples Then
         _mixBuffer16 = New Short(samples) {}
       End If
-      ' clip to 16 bit
+      ' apply the master volume, then clip to 16 bit
+      Dim gain As Single = _volume
       For i As Integer = 0 To samples - 1
-        If _mixBuffer(i) > 32767 Then
+        Dim v As Integer = CInt(Fix(_mixBuffer(i) * gain))
+        If v > 32767 Then
           _mixBuffer16(i) = 32767
         Else
-          If _mixBuffer(i) < -32768 Then
+          If v < -32768 Then
             _mixBuffer16(i) = -32768
           Else
-            _mixBuffer16(i) = CShort(Fix(_mixBuffer(i)))
+            _mixBuffer16(i) = CShort(v)
           End If
         End If
       Next i
       System.Runtime.InteropServices.Marshal.Copy(_mixBuffer16, 0, destination, samples)
+      ' publish tick state and mixed-sample count together so CurrentTick sees a consistent snapshot
+      SyncLock _snapLock
+        _samplesMixed += samples
+        _snapTick = _tick
+        _snapLeft = _tickLeft
+        _snapLen = _tickLen
+      End SyncLock
     End Sub
 
     Private Sub DoTick()

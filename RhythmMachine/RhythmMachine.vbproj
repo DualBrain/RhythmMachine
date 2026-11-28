@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>rhythmmachine</AssemblyName>
+    <RootNamespace></RootNamespace>
+    <StartupObject>RhythmMachine.Program</StartupObject>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <LangVersion>latest</LangVersion>
+    <IsAotCompatible>true</IsAotCompatible>
+    <OptionExplicit>On</OptionExplicit>
+    <OptionStrict>Off</OptionStrict>
+    <OptionInfer>On</OptionInfer>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <EnableDefaultEmbeddedResourceItems>false</EnableDefaultEmbeddedResourceItems>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="ppy.SDL2-CS" Version="1.0.82" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.vb" />
+    <Compile Include="RhythmModel.vb" />
+    <Compile Include="Session.vb" />
+    <Compile Include="Engine\Rhythm.vb" />
+    <Compile Include="Audio\IAudioPlayer.vb" />
+    <Compile Include="Audio\SdlAudioPlayer.vb" />
+    <Compile Include="Audio\WaveNative.vb" />
+    <Compile Include="Audio\WaveOutPlayer.vb" />
+    <Compile Include="Audio\WaveStream.vb" />
+    <Compile Include="Ui\BitmapFont.vb" />
+    <Compile Include="Ui\Widgets.vb" />
+    <Compile Include="Ui\Controls.vb" />
+    <Compile Include="Ui\WindowChrome.vb" />
+    <Compile Include="Ui\MainWindow.vb" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\font.bin" LogicalName="font.bin" />
+    <EmbeddedResource Include="Assets\icon.bin" LogicalName="icon.bin" />
+    <Content Include="media\*.wav">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+</Project>

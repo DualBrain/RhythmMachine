@@ -1,28 +1,7 @@
-'  THIS CODE AND INFORMATION IS PROVIDED "AS IS" WITHOUT WARRANTY OF ANY
-'  KIND, EITHER EXPRESSED OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
-'  IMPLIED WARRANTIES OF MERCHANTABILITY AND/OR FITNESS FOR A PARTICULAR
-'  PURPOSE.
-'
-'  You can use this code however you see fit.  If you want to give me some
-'  credit, than, by all means, your welcome to do so, but it is not necessary.
-'
-'  web:    http://www.addressof.com
-'  email:  corysmith@addressof.com
-' 
-'  This code is based on the C# example provided by Ianier Munoz, you can find
-'  the original C# example or contact him at:
-' 
-'  web:    http://www.chronotron.com 
-'  email:  ianier@hotmail.com
-
-Option Explicit On 
-Option Strict On
-
-Imports System
 Imports System.IO
-Imports Chronotron.WaveLib
 
-Namespace Chronotron.WaveIO
+
+Namespace RhythmMachine.Audio
 
   Public Class WaveStream
     Inherits Stream
@@ -31,9 +10,9 @@ Namespace Chronotron.WaveIO
     Private _dataPos As Long
     Private _length As Long
 
-    Private _format As WaveFormat
+    Private _format As RhythmMachine.Audio.WAVEFORMATEX
 
-    Public ReadOnly Property Format() As WaveFormat
+    Public ReadOnly Property Format() As RhythmMachine.Audio.WAVEFORMATEX
       Get
         Return _format
       End Get
@@ -62,7 +41,7 @@ Namespace Chronotron.WaveIO
       If Reader.ReadInt32() <> 16 Then ' bad format chunk length
         Throw New Exception("Invalid file format")
       End If
-      _format = New WaveFormat(22050, 16, 2) ' initialize to any format
+      _format = New RhythmMachine.Audio.WAVEFORMATEX(22050, 16, 2) ' initialize to any format
       _format.wFormatTag = Reader.ReadInt16()
       _format.nChannels = Reader.ReadInt16()
       _format.nSamplesPerSec = Reader.ReadInt32()
